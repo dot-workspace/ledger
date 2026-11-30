@@ -4,14 +4,18 @@ import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  BarChart3,
   CalendarClock,
   CheckCircle2,
+  Download,
   LayoutDashboard,
   Moon,
   Plus,
   ReceiptText,
   Settings,
   ShoppingBag,
+  Smartphone,
+  Sparkles,
   Sun,
   Trash2,
   Undo2,
@@ -21,11 +25,15 @@ import { createDotIdClient, type DotSession } from '@dot-workspace/dot-id';
 import {
   EXPENSE_CATEGORIES,
   INCOME_SOURCES,
+  addDaysIso,
+  computeRangeReport,
   computeSummary,
+  daysBetween,
   defaultLedgerState,
   evaluateWish,
   formatInr,
   loadLedgerState,
+  rangeReportToCsv,
   saveLedgerState,
   todayIso,
   uid,
@@ -33,11 +41,29 @@ import {
   type ExpenseCategory,
   type IncomeSource,
   type LedgerState,
+  type RechargeRecord,
   type WishItem,
   type WishPriority,
 } from '@/lib/ledger';
 
-type Tab = 'dashboard' | 'transactions' | 'wishlist' | 'emis' | 'settings';
+type Tab = 'dashboard' | 'transactions' | 'wishlist' | 'emis' | 'reports' | 'settings';
+type ReportPreset = 'weekly' | 'monthly' | 'last-month' | 'custom';
+
+function getPresetRange(preset: ReportPreset): { from: string; to: string } {
+  const now = new Date();
+  const today = todayIso();
+  if (preset === 'weekly') {
+    return { from: addDaysIso(today, -6), to: today };
+  }
+  if (preset === 'last-month') {
+    const first = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const last = new Date(now.getFullYear(), now.getMonth(), 0);
+    return { from: first.toISOString().slice(0, 10), to: last.toISOString().slice(0, 10) };
+  }
+  // monthly (current month)
+  const first = new Date(now.getFullYear(), now.getMonth(), 1);
+  return { from: first.toISOString().slice(0, 10), to: today };
+}
 
 export default function LedgerHome() {
   const [state, setState] = useState<LedgerState>(defaultLedgerState);
@@ -53,6 +79,13 @@ export default function LedgerHome() {
   const [txAmount, setTxAmount] = useState('');
   const [txCategory, setTxCategory] = useState<ExpenseCategory | IncomeSource>('Daily');
   const [txDate, setTxDate] = useState(todayIso());
+
+  // Direct / Unplanned Purchase Modal (for items not in wishlist)
+  const [directBuyOpen, setDirectBuyOpen] = useState(false);
+  const [directBuyName, setDirectBuyName] = useState('');
+  const [directBuyAmount, setDirectBuyAmount] = useState('');
+  const [directBuyDate, setDirectBuyDate] = useState(todayIso());
+  const [directBuyNote, setDirectBuyNote] = useState('');
 
   // Wishlist form
   const [wishName, setWishName] = useState('');
@@ -70,6 +103,15 @@ export default function LedgerHome() {
   const [paidByChoice, setPaidByChoice] = useState<'Self' | 'Bhai' | 'Pitaji' | 'Other'>('Self');
   const [paidByCustom, setPaidByCustom] = useState('');
   const [deductFromMe, setDeductFromMe] = useState(true);
+
+  // Manual Custom Recharge inputs
+  const [customRechAmt, setCustomRechAmt] = useState('');
+  const [customRechDays, setCustomRechDays] = useState('28');
+
+  // Reports state (Weekly / Monthly / Last Month / Custom Range)
+  const [reportPreset, setReportPreset] = useState<ReportPreset>('monthly');
+  const [rangeFrom, setRangeFrom] = useState(() => getPresetRange('monthly').from);
+  const [rangeTo, setRangeTo] = useState(() => getPresetRange('monthly').to);
 
   const dotClient = useMemo(() => createDotIdClient({ appId: 'ledger' }), []);
 
@@ -100,6 +142,10 @@ export default function LedgerHome() {
   }
 
   const summary = useMemo(() => computeSummary(state), [state]);
+  const report = useMemo(() => computeRangeReport(state, rangeFrom, rangeTo), [state, rangeFrom, rangeTo]);
+
+  const latestRecharge = state.recharges[0] ?? null;
+  const rechargeDaysLeft = latestRecharge ? daysBetween(todayIso(), latestRecharge.nextDueDate) : null;
 
   const askContext = useMemo(() => {
     const activeWishes = state.wishlist
@@ -111,16 +157,25 @@ export default function LedgerHome() {
       .filter((e) => !e.payments[summary.monthKey])
       .map((e) => `${e.name} ${formatInr(e.amount)} on ${e.dueDay}th`)
       .join(', ');
-    const cats = summary.byCategory.slice(0, 5).map((c) => `${c.category}: ${formatInr(c.amount)}`).join(', ');
+    const familyBreakdown = report.emiPaidByOthers.map((f) => `${f.name}: ${formatInr(f.amount)}`).join(', ');
     return [
       `Balance: ${formatInr(summary.currentBalance)} | Safe-to-Spend: ${formatInr(summary.safeToSpend)}`,
       `Salary: ${formatInr(state.settings.monthlySalary)} on ${state.settings.salaryDay}th (${summary.daysToSalary} days left)`,
       `This month spent: ${formatInr(summary.monthExpense)} (Daily: ${formatInr(summary.monthDailySpend)}, Personal: ${formatInr(summary.monthPersonalSpend)})`,
-      `Upcoming EMIs: ${unpaidEmis || 'None'} | EMIs paid by family this month: ${formatInr(summary.monthEmiPaidByFamily)}`,
-      `Top categories: ${cats || 'None'}`,
+      `Upcoming EMIs: ${unpaidEmis || 'None'} | Family EMIs in report range: ${familyBreakdown || 'None'}`,
+      `Latest Phone Recharge: ${latestRecharge ? `${latestRecharge.planLabel} ${formatInr(latestRecharge.amount)} (next due ${latestRecharge.nextDueDate})` : 'None'}`,
       `Wishlist: ${activeWishes || 'Empty'}`,
     ].join('\n');
-  }, [state, summary]);
+  }, [state, summary, report, latestRecharge]);
+
+  function selectReportPreset(preset: ReportPreset) {
+    setReportPreset(preset);
+    if (preset !== 'custom') {
+      const r = getPresetRange(preset);
+      setRangeFrom(r.from);
+      setRangeTo(r.to);
+    }
+  }
 
   function openTxModal(kind: 'expense' | 'income') {
     setTxModal(kind);
@@ -143,6 +198,42 @@ export default function LedgerHome() {
       ],
     }));
     setTxModal(null);
+  }
+
+  function submitDirectPurchase(e: FormEvent) {
+    e.preventDefault();
+    const amount = Number(directBuyAmount);
+    if (!directBuyName.trim() || !Number.isFinite(amount) || amount <= 0) return;
+    const item: WishItem = {
+      id: uid('wish'),
+      name: directBuyName.trim(),
+      amount,
+      priority: 'Want',
+      note: directBuyNote.trim() || 'Direct purchase (not in wishlist)',
+      purchasedAt: directBuyDate,
+      unplanned: true,
+    };
+    setState((prev) => ({
+      ...prev,
+      wishlist: [item, ...prev.wishlist],
+      transactions: [
+        {
+          id: uid('tx'),
+          type: 'expense',
+          title: item.name,
+          amount,
+          category: 'Shopping',
+          date: directBuyDate,
+          note: directBuyNote.trim() || 'Direct purchase',
+        },
+        ...prev.transactions,
+      ],
+    }));
+    setDirectBuyName('');
+    setDirectBuyAmount('');
+    setDirectBuyNote('');
+    setDirectBuyDate(todayIso());
+    setDirectBuyOpen(false);
   }
 
   function deleteTx(id: string) {
@@ -270,6 +361,57 @@ export default function LedgerHome() {
     setState((prev) => ({ ...prev, emis: prev.emis.filter((em) => em.id !== id) }));
   }
 
+  function applyPhoneRecharge(planLabel: string, amount: number, validityDays: number) {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    const date = todayIso();
+    const nextDueDate = addDaysIso(date, validityDays);
+    const txId = uid('tx');
+    const rec: RechargeRecord = {
+      id: uid('rech'),
+      planLabel,
+      amount,
+      validityDays,
+      date,
+      nextDueDate,
+      txId,
+    };
+    setState((prev) => ({
+      ...prev,
+      recharges: [rec, ...prev.recharges],
+      transactions: [
+        {
+          id: txId,
+          type: 'expense',
+          title: `Phone Recharge (${planLabel})`,
+          amount,
+          category: 'Recharge',
+          date,
+          note: `Valid ${validityDays}d · Next due ${nextDueDate}`,
+        },
+        ...prev.transactions,
+      ],
+    }));
+  }
+
+  function deleteRecharge(rec: RechargeRecord) {
+    setState((prev) => ({
+      ...prev,
+      recharges: prev.recharges.filter((r) => r.id !== rec.id),
+      transactions: rec.txId ? prev.transactions.filter((t) => t.id !== rec.txId) : prev.transactions,
+    }));
+  }
+
+  function downloadReportCsv() {
+    const csv = rangeReportToCsv(report);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ledger-report-${report.from}-to-${report.to}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   const pendingWishes = state.wishlist.filter((w) => !w.purchasedAt);
   const boughtWishes = state.wishlist.filter((w) => Boolean(w.purchasedAt));
   const pendingEmisCount = state.emis.filter((e) => !e.payments[summary.monthKey]).length;
@@ -313,12 +455,15 @@ export default function LedgerHome() {
             <span className="nav-count">{state.transactions.length}</span>
           </button>
           <button type="button" className={`nav-item${tab === 'wishlist' ? ' active' : ''}`} onClick={() => setTab('wishlist')}>
-            <ShoppingBag size={17} /> Wishlist
+            <ShoppingBag size={17} /> Purchases & Wish
             <span className="nav-count">{pendingWishes.length}</span>
           </button>
           <button type="button" className={`nav-item${tab === 'emis' ? ' active' : ''}`} onClick={() => setTab('emis')}>
-            <CalendarClock size={17} /> EMIs & Bills
+            <CalendarClock size={17} /> EMIs & Recharge
             <span className="nav-count">{pendingEmisCount}</span>
+          </button>
+          <button type="button" className={`nav-item${tab === 'reports' ? ' active' : ''}`} onClick={() => setTab('reports')}>
+            <BarChart3 size={17} /> Reports & Guide
           </button>
           <button type="button" className={`nav-item${tab === 'settings' ? ' active' : ''}`} onClick={() => setTab('settings')}>
             <Settings size={17} /> Settings
@@ -367,8 +512,11 @@ export default function LedgerHome() {
                   <button type="button" className="hero-btn white" onClick={() => openTxModal('expense')}>
                     <Plus size={16} /> Add Expense
                   </button>
+                  <button type="button" className="hero-btn glass" onClick={() => setDirectBuyOpen(true)}>
+                    <ShoppingBag size={16} /> Bought Item
+                  </button>
                   <button type="button" className="hero-btn glass" onClick={() => openTxModal('income')}>
-                    <ArrowDownLeft size={16} /> Add Income
+                    <ArrowDownLeft size={16} /> Income
                   </button>
                 </div>
               </div>
@@ -393,12 +541,43 @@ export default function LedgerHome() {
               </div>
             </section>
 
+            {/* Quick 1-Tap Phone Recharge Strip */}
+            <div className="card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Smartphone size={20} color="var(--accent)" />
+                <div>
+                  <strong style={{ fontSize: 14.5 }}>1-Tap Phone Recharge</strong>
+                  <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                    {latestRecharge && rechargeDaysLeft !== null
+                      ? `Last: ${latestRecharge.planLabel} (${formatInr(latestRecharge.amount)}) · Next due ${latestRecharge.nextDueDate} (${rechargeDaysLeft >= 0 ? `${rechargeDaysLeft}d left` : 'Due now!'})`
+                      : 'Click a plan to deduct recharge & track next due date automatically.'}
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => applyPhoneRecharge('1-Month Plan', state.settings.rechargeMonthlyPrice, state.settings.rechargeMonthlyDays)}
+                >
+                  1-Month ({formatInr(state.settings.rechargeMonthlyPrice)})
+                </button>
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  onClick={() => applyPhoneRecharge('3-Month Plan', state.settings.recharge3MonthPrice, state.settings.recharge3MonthDays)}
+                >
+                  3-Month ({formatInr(state.settings.recharge3MonthPrice)})
+                </button>
+              </div>
+            </div>
+
             {state.settings.openingBalance === 0 && state.transactions.length === 0 && (
               <div className="card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                 <div>
                   <strong style={{ fontSize: 15 }}>Welcome to Ledger! Start by setting your current bank balance & salary.</strong>
                   <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 3 }}>
-                    Once set, Ledger automatically guards your EMIs and tells you what you can safely buy.
+                    Once set, Ledger guards your EMIs, tracks phone recharges, and guides your future purchases.
                   </div>
                 </div>
                 <button type="button" className="btn primary" onClick={() => setTab('settings')}>
@@ -414,9 +593,7 @@ export default function LedgerHome() {
                   Daily: <strong>{formatInr(summary.monthDailySpend)}</strong> · Personal: <strong>{formatInr(summary.monthPersonalSpend)}</strong>
                 </p>
                 {summary.byCategory.length === 0 ? (
-                  <p style={{ margin: 0, fontSize: 13.5, color: 'var(--muted)' }}>
-                    No expenses logged yet this month.
-                  </p>
+                  <p style={{ margin: 0, fontSize: 13.5, color: 'var(--muted)' }}>No expenses logged yet this month.</p>
                 ) : (
                   summary.byCategory.map((c) => (
                     <div key={c.category} className="cat-bar-row">
@@ -441,7 +618,7 @@ export default function LedgerHome() {
                 </div>
                 {state.transactions.length === 0 ? (
                   <p style={{ margin: 0, fontSize: 13.5, color: 'var(--muted)' }}>
-                    Tap <strong>+ Add Expense</strong> or <strong>+ Add Income</strong> above to log your first entry.
+                    Tap <strong>+ Add Expense</strong> or <strong>Bought Item</strong> to log your first entry.
                   </p>
                 ) : (
                   <div className="list">
@@ -470,7 +647,7 @@ export default function LedgerHome() {
             <div className="page-head">
               <div>
                 <h1>Activity & Ledger</h1>
-                <p>All your daily expenses, personal spending, salary credits, and freelance income.</p>
+                <p>All your daily expenses, direct purchases, recharges, salary credits, and freelance income.</p>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button type="button" className="btn" onClick={() => openTxModal('income')}>+ Income</button>
@@ -519,14 +696,17 @@ export default function LedgerHome() {
           <>
             <div className="page-head">
               <div>
-                <h1>Future Purchases — Can I Afford It?</h1>
+                <h1>Purchases & Wishlist</h1>
                 <p>Safe-to-Spend right now: <strong>{formatInr(summary.safeToSpend)}</strong></p>
               </div>
+              <button type="button" className="btn primary" onClick={() => setDirectBuyOpen(true)}>
+                <ShoppingBag size={15} /> + Bought Item (Not in List)
+              </button>
             </div>
 
             <form className="card form-grid" onSubmit={addWish}>
               <label className="field">
-                Item Name
+                Future Item Name
                 <input className="input" required placeholder="e.g. Monitor, Shoes, Phone" value={wishName} onChange={(e) => setWishName(e.target.value)} />
               </label>
               <label className="field">
@@ -546,13 +726,13 @@ export default function LedgerHome() {
                 <input className="input" placeholder="e.g. Amazon sale" value={wishNote} onChange={(e) => setWishNote(e.target.value)} />
               </label>
               <button type="submit" className="btn primary">
-                <Plus size={15} /> Add Item
+                <Plus size={15} /> Add to Wishlist
               </button>
             </form>
 
             {pendingWishes.length === 0 ? (
-              <div className="card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 36 }}>
-                Add items you plan to purchase — Ledger will check your balance, upcoming EMIs, and {state.settings.salaryDay}th salary to guide you!
+              <div className="card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 32 }}>
+                Add items you plan to purchase — or tap <strong>+ Bought Item (Not in List)</strong> above to log any direct purchase!
               </div>
             ) : (
               <div className="list">
@@ -596,11 +776,15 @@ export default function LedgerHome() {
 
             {boughtWishes.length > 0 && (
               <div className="card">
-                <h3 style={{ margin: '0 0 10px', fontSize: 14.5, color: 'var(--muted)' }}>Purchased History</h3>
+                <h3 style={{ margin: '0 0 10px', fontSize: 15 }}>Purchased Items History</h3>
                 <div className="list">
                   {boughtWishes.map((w) => (
                     <div key={w.id} className="list-row">
-                      <span><strong>{w.name}</strong> · <span style={{ color: 'var(--muted)', fontSize: 12 }}>Bought {w.purchasedAt}</span></span>
+                      <span>
+                        <strong>{w.name}</strong>{' '}
+                        {w.unplanned && <span className="pill blue" style={{ marginLeft: 4 }}>Direct</span>}
+                        <span style={{ color: 'var(--muted)', fontSize: 12, marginLeft: 6 }}>Bought {w.purchasedAt}</span>
+                      </span>
                       <strong>{formatInr(w.amount)}</strong>
                     </div>
                   ))}
@@ -614,11 +798,98 @@ export default function LedgerHome() {
           <>
             <div className="page-head">
               <div>
-                <h1>EMIs & Fixed Monthly Bills</h1>
-                <p>Upcoming EMIs are auto-reserved. If Bhai or Pitaji pays an EMI, mark it completed with their name so it won’t deduct from your balance!</p>
+                <h1>EMIs & Phone Recharge</h1>
+                <p>Guard recurring EMIs (with Bhai/Pitaji Paid-By tracking) & 1-tap Monthly / 3-Month Phone Recharges.</p>
               </div>
             </div>
 
+            {/* Phone Recharge Section */}
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Smartphone size={19} color="var(--accent)" />
+                  <h3 style={{ margin: 0, fontSize: 16 }}>Phone Recharge (1-Tap Plans)</h3>
+                </div>
+                {latestRecharge && rechargeDaysLeft !== null && (
+                  <span className={`pill ${rechargeDaysLeft <= 3 ? 'bad' : rechargeDaysLeft <= 10 ? 'warn' : 'good'}`}>
+                    Next due: {latestRecharge.nextDueDate} ({rechargeDaysLeft >= 0 ? `${rechargeDaysLeft}d left` : 'Overdue'})
+                  </span>
+                )}
+              </div>
+
+              <div className="grid-2">
+                <div className="list-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong>1-Month Plan ({state.settings.rechargeMonthlyDays} days)</strong>
+                    <strong style={{ fontSize: 18 }}>{formatInr(state.settings.rechargeMonthlyPrice)}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => applyPhoneRecharge('1-Month Plan', state.settings.rechargeMonthlyPrice, state.settings.rechargeMonthlyDays)}
+                  >
+                    Tap to Recharge {formatInr(state.settings.rechargeMonthlyPrice)}
+                  </button>
+                </div>
+
+                <div className="list-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong>3-Month Plan ({state.settings.recharge3MonthDays} days)</strong>
+                    <strong style={{ fontSize: 18 }}>{formatInr(state.settings.recharge3MonthPrice)}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => applyPhoneRecharge('3-Month Plan', state.settings.recharge3MonthPrice, state.settings.recharge3MonthDays)}
+                  >
+                    Tap to Recharge {formatInr(state.settings.recharge3MonthPrice)}
+                  </button>
+                </div>
+              </div>
+
+              <form
+                className="form-grid"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const amt = Number(customRechAmt);
+                  const d = Math.max(1, parseInt(customRechDays, 10) || 28);
+                  if (amt > 0) {
+                    applyPhoneRecharge(`Custom (${d}d)`, amt, d);
+                    setCustomRechAmt('');
+                  }
+                }}
+              >
+                <label className="field">
+                  Manual Custom Recharge (₹)
+                  <input className="input" type="number" min={1} placeholder="e.g. 349" value={customRechAmt} onChange={(e) => setCustomRechAmt(e.target.value)} />
+                </label>
+                <label className="field">
+                  Validity (Days)
+                  <input className="input" type="number" min={1} max={365} value={customRechDays} onChange={(e) => setCustomRechDays(e.target.value)} />
+                </label>
+                <button type="submit" className="btn">Log Custom Recharge</button>
+              </form>
+
+              {state.recharges.length > 0 && (
+                <div className="list">
+                  {state.recharges.slice(0, 5).map((r) => (
+                    <div key={r.id} className="list-row">
+                      <span>
+                        <strong>{r.planLabel}</strong> · {r.date} → valid till <strong>{r.nextDueDate}</strong>
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <strong>{formatInr(r.amount)}</strong>
+                        <button type="button" className="icon-btn" onClick={() => deleteRecharge(r)} aria-label="Delete recharge">
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* EMIs Section */}
             <form className="card form-grid" onSubmit={addEmi}>
               <label className="field">
                 EMI / Bill Name
@@ -638,7 +909,7 @@ export default function LedgerHome() {
             </form>
 
             {state.emis.length === 0 ? (
-              <div className="card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 36 }}>
+              <div className="card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 32 }}>
                 Add your recurring EMIs, Rent, SIPs, or Bills with their due dates so Ledger protects them every month.
               </div>
             ) : (
@@ -690,12 +961,127 @@ export default function LedgerHome() {
           </>
         )}
 
+        {tab === 'reports' && (
+          <>
+            <div className="page-head">
+              <div>
+                <h1>Reports & Money Guidance</h1>
+                <p>Analyze your personal spend, EMIs paid by you vs Bhai/Pitaji, and recharges across any date range.</p>
+              </div>
+              <button type="button" className="btn primary" onClick={downloadReportCsv}>
+                <Download size={15} /> Export CSV Report
+              </button>
+            </div>
+
+            <div className="card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <div className="chip-row">
+                {([
+                  ['weekly', 'Weekly (7 Days)'],
+                  ['monthly', 'This Month'],
+                  ['last-month', 'Last Month'],
+                  ['custom', 'Custom Range'],
+                ] as const).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`chip${reportPreset === id ? ' active' : ''}`}
+                    onClick={() => selectReportPreset(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  type="date"
+                  className="input"
+                  style={{ width: 150 }}
+                  value={rangeFrom}
+                  onChange={(e) => { setReportPreset('custom'); setRangeFrom(e.target.value); }}
+                />
+                <span style={{ color: 'var(--muted)', fontSize: 13 }}>to</span>
+                <input
+                  type="date"
+                  className="input"
+                  style={{ width: 150 }}
+                  value={rangeTo}
+                  onChange={(e) => { setReportPreset('custom'); setRangeTo(e.target.value); }}
+                />
+              </div>
+            </div>
+
+            {/* Smart Guidance Card */}
+            <div className="card" style={{ borderColor: 'color-mix(in srgb, var(--accent) 40%, var(--line))' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                <Sparkles size={18} color="var(--accent)" />
+                <h3 style={{ margin: 0, fontSize: 15.5 }}>Smart Guidance ({report.from} → {report.to})</h3>
+              </div>
+              <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5 }}>
+                {report.guidance.map((g, i) => <li key={i}>{g}</li>)}
+              </ul>
+            </div>
+
+            <div className="grid-2">
+              <div className="card">
+                <h3 style={{ margin: '0 0 12px', fontSize: 15.5 }}>Spend Summary ({report.days} days)</h3>
+                <div className="list">
+                  <div className="list-row"><span>Total Income</span><strong style={{ color: 'var(--accent)' }}>{formatInr(report.income)}</strong></div>
+                  <div className="list-row"><span>Total Spent (By Me)</span><strong>{formatInr(report.expense)}</strong></div>
+                  <div className="list-row"><span>Daily Expenses (Daily / Food / Petrol)</span><strong>{formatInr(report.dailySpend)}</strong></div>
+                  <div className="list-row"><span>Personal & Shopping</span><strong>{formatInr(report.personalSpend)}</strong></div>
+                  <div className="list-row"><span>Phone Recharges</span><strong>{formatInr(report.rechargeSpend)}</strong></div>
+                  <div className="list-row"><span>EMIs Paid by Me</span><strong>{formatInr(report.emiPaidByMe)}</strong></div>
+                </div>
+              </div>
+
+              <div className="card">
+                <h3 style={{ margin: '0 0 12px', fontSize: 15.5 }}>EMIs Paid by Family (Bhai / Pitaji)</h3>
+                {report.emiPaidByOthers.length === 0 ? (
+                  <p style={{ margin: 0, fontSize: 13.5, color: 'var(--muted)' }}>
+                    Is date range mein koi EMI family member ke naam se mark nahi hui hai.
+                  </p>
+                ) : (
+                  <div className="list">
+                    {report.emiPaidByOthers.map((f) => (
+                      <div key={f.name} className="list-row">
+                        <span><strong>{f.name}</strong> ({f.count} EMI{f.count > 1 ? 's' : ''})</span>
+                        <strong style={{ color: 'var(--blue)' }}>{formatInr(f.amount)}</strong>
+                      </div>
+                    ))}
+                    <div className="list-row" style={{ background: 'var(--blue-bg)' }}>
+                      <strong>Total Covered by Family</strong>
+                      <strong style={{ color: 'var(--blue)' }}>{formatInr(report.totalEmiByFamily)}</strong>
+                    </div>
+                  </div>
+                )}
+
+                {report.byCategory.length > 0 && (
+                  <div style={{ marginTop: 18 }}>
+                    <h4 style={{ margin: '0 0 8px', fontSize: 14 }}>Category Share</h4>
+                    {report.byCategory.map((c) => (
+                      <div key={c.category} className="cat-bar-row">
+                        <div className="cat-bar-head">
+                          <span><strong>{c.category}</strong></span>
+                          <span>{formatInr(c.amount)} ({c.pct.toFixed(0)}%)</span>
+                        </div>
+                        <div className="cat-track">
+                          <div className="cat-fill" style={{ width: `${Math.max(4, c.pct)}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+
         {tab === 'settings' && (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             <div>
-              <h2 style={{ margin: 0, fontSize: 20 }}>Balance, Salary Cycle & Safety Settings</h2>
+              <h2 style={{ margin: 0, fontSize: 20 }}>Balance, Salary, Recharge Plans & Safety</h2>
               <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--muted)' }}>
-                Customize your salary date, daily budget estimate, and optional emergency buffer.
+                Set your 7th salary cycle, 1-tap phone recharge plan prices, and optional emergency buffer.
               </p>
             </div>
             <div className="form-grid">
@@ -740,6 +1126,52 @@ export default function LedgerHome() {
               </label>
             </div>
 
+            <div style={{ paddingTop: 14, borderTop: '1px solid var(--line)' }}>
+              <h3 style={{ margin: '0 0 10px', fontSize: 15 }}>Phone Recharge Preset Prices</h3>
+              <div className="form-grid">
+                <label className="field">
+                  1-Month Plan Price (₹)
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={state.settings.rechargeMonthlyPrice}
+                    onChange={(e) => setState((p) => ({ ...p, settings: { ...p.settings, rechargeMonthlyPrice: Number(e.target.value) || 0 } }))}
+                  />
+                </label>
+                <label className="field">
+                  1-Month Validity (Days)
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={state.settings.rechargeMonthlyDays}
+                    onChange={(e) => setState((p) => ({ ...p, settings: { ...p.settings, rechargeMonthlyDays: Number(e.target.value) || 28 } }))}
+                  />
+                </label>
+                <label className="field">
+                  3-Month Plan Price (₹)
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={state.settings.recharge3MonthPrice}
+                    onChange={(e) => setState((p) => ({ ...p, settings: { ...p.settings, recharge3MonthPrice: Number(e.target.value) || 0 } }))}
+                  />
+                </label>
+                <label className="field">
+                  3-Month Validity (Days)
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={state.settings.recharge3MonthDays}
+                    onChange={(e) => setState((p) => ({ ...p, settings: { ...p.settings, recharge3MonthDays: Number(e.target.value) || 84 } }))}
+                  />
+                </label>
+              </div>
+            </div>
+
             <div style={{ paddingTop: 14, borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 10 }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
                 <input
@@ -773,19 +1205,19 @@ export default function LedgerHome() {
       {/* Mobile Bottom Navigation */}
       <nav className="mobile-tabs" aria-label="Mobile navigation">
         <button type="button" className={tab === 'dashboard' ? 'active' : ''} onClick={() => setTab('dashboard')}>
-          <LayoutDashboard size={18} /> Home
-        </button>
-        <button type="button" className={tab === 'transactions' ? 'active' : ''} onClick={() => setTab('transactions')}>
-          <ReceiptText size={18} /> Activity
+          <LayoutDashboard size={17} /> Home
         </button>
         <button type="button" className={tab === 'wishlist' ? 'active' : ''} onClick={() => setTab('wishlist')}>
-          <ShoppingBag size={18} /> Wishlist
+          <ShoppingBag size={17} /> Buy
         </button>
         <button type="button" className={tab === 'emis' ? 'active' : ''} onClick={() => setTab('emis')}>
-          <CalendarClock size={18} /> EMIs
+          <CalendarClock size={17} /> EMIs
+        </button>
+        <button type="button" className={tab === 'reports' ? 'active' : ''} onClick={() => setTab('reports')}>
+          <BarChart3 size={17} /> Reports
         </button>
         <button type="button" className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
-          <Settings size={18} /> Settings
+          <Settings size={17} /> Set
         </button>
       </nav>
 
@@ -827,6 +1259,40 @@ export default function LedgerHome() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button type="button" className="btn" onClick={() => setTxModal(null)}>Cancel</button>
               <button type="submit" className="btn primary">Save</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Direct / Unplanned Purchase Modal */}
+      {directBuyOpen && (
+        <div className="modal-backdrop" onClick={() => setDirectBuyOpen(false)}>
+          <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submitDirectPurchase}>
+            <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <ShoppingBag size={18} color="var(--accent)" /> Log Direct Purchase
+            </h3>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
+              Jo item wishlist mein nahi tha, uska amount balance se deduct hoga aur Purchased History mein save hoga.
+            </p>
+            <label className="field">
+              Item Name
+              <input className="input" required autoFocus placeholder="e.g. Shirt, Earphones, Charger" value={directBuyName} onChange={(e) => setDirectBuyName(e.target.value)} />
+            </label>
+            <label className="field">
+              Amount (₹)
+              <input className="input" type="number" required min={1} placeholder="1200" value={directBuyAmount} onChange={(e) => setDirectBuyAmount(e.target.value)} />
+            </label>
+            <label className="field">
+              Date
+              <input className="input" type="date" value={directBuyDate} onChange={(e) => setDirectBuyDate(e.target.value)} />
+            </label>
+            <label className="field">
+              Note (Optional)
+              <input className="input" placeholder="e.g. Local market / Urgent" value={directBuyNote} onChange={(e) => setDirectBuyNote(e.target.value)} />
+            </label>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn" onClick={() => setDirectBuyOpen(false)}>Cancel</button>
+              <button type="submit" className="btn primary">Deduct & Save</button>
             </div>
           </form>
         </div>
