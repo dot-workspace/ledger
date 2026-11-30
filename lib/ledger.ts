@@ -78,6 +78,7 @@ export interface LedgerState {
   emis: EmiItem[];
   wishlist: WishItem[];
   recharges: RechargeRecord[];
+  updatedAt?: number;
 }
 
 export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
@@ -156,20 +157,37 @@ export function defaultLedgerState(): LedgerState {
   };
 }
 
+export function normalizeLedgerState(raw: Partial<LedgerState> | null | undefined): LedgerState {
+  const def = defaultLedgerState();
+  if (!raw || typeof raw !== 'object') return def;
+  return {
+    settings: { ...def.settings, ...(raw.settings ?? {}) },
+    transactions: Array.isArray(raw.transactions) ? raw.transactions : [],
+    emis: Array.isArray(raw.emis) ? raw.emis : [],
+    wishlist: Array.isArray(raw.wishlist) ? raw.wishlist : [],
+    recharges: Array.isArray(raw.recharges) ? raw.recharges : [],
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
+  };
+}
+
+export function hasLedgerContent(state: LedgerState): boolean {
+  return (
+    state.settings.openingBalance > 0 ||
+    state.settings.monthlySalary > 0 ||
+    state.transactions.length > 0 ||
+    state.emis.length > 0 ||
+    state.wishlist.length > 0 ||
+    state.recharges.length > 0
+  );
+}
+
 export function loadLedgerState(): LedgerState {
   if (typeof window === 'undefined') return defaultLedgerState();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultLedgerState();
     const parsed = JSON.parse(raw) as Partial<LedgerState>;
-    const def = defaultLedgerState();
-    return {
-      settings: { ...def.settings, ...(parsed.settings ?? {}) },
-      transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
-      emis: Array.isArray(parsed.emis) ? parsed.emis : [],
-      wishlist: Array.isArray(parsed.wishlist) ? parsed.wishlist : [],
-      recharges: Array.isArray(parsed.recharges) ? parsed.recharges : [],
-    };
+    return normalizeLedgerState(parsed);
   } catch {
     return defaultLedgerState();
   }

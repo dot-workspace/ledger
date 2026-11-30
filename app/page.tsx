@@ -1,17 +1,20 @@
 'use client';
 
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
   BarChart3,
   CalendarClock,
   CheckCircle2,
+  Cloud,
+  CloudOff,
   Download,
   LayoutDashboard,
   Moon,
   Plus,
   ReceiptText,
+  RefreshCw,
   Settings,
   ShoppingBag,
   Smartphone,
@@ -19,9 +22,16 @@ import {
   Sun,
   Trash2,
   Undo2,
+  Upload,
 } from 'lucide-react';
 import { defineAskDobal } from '@dot-workspace/ask-dobal';
 import { createDotIdClient, type DotSession } from '@dot-workspace/dot-id';
+import {
+  isCloudSyncConfigured,
+  pushLedgerToCloud,
+  syncLedgerWithCloud,
+  type SyncStatus,
+} from '@/lib/cloud-sync';
 import {
   EXPENSE_CATEGORIES,
   INCOME_SOURCES,
@@ -33,6 +43,7 @@ import {
   evaluateWish,
   formatInr,
   loadLedgerState,
+  normalizeLedgerState,
   rangeReportToCsv,
   saveLedgerState,
   todayIso,
@@ -66,12 +77,30 @@ function getPresetRange(preset: ReportPreset): { from: string; to: string } {
 }
 
 export default function LedgerHome() {
-  const [state, setState] = useState<LedgerState>(defaultLedgerState);
+  const [state, setRawState] = useState<LedgerState>(defaultLedgerState);
   const [hydrated, setHydrated] = useState(false);
   const [tab, setTab] = useState<Tab>('dashboard');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [dotSession, setDotSession] = useState<DotSession | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('offline');
+  const [syncError, setSyncError] = useState<string>('');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [txFilter, setTxFilter] = useState<'all' | 'expense' | 'income'>('all');
+
+  const dirtyRef = useRef(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const setState = useCallback(
+    (updater: LedgerState | ((prev: LedgerState) => LedgerState)) => {
+      dirtyRef.current = true;
+      setRawState((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        return { ...next, updatedAt: Date.now() };
+      });
+    },
+    [],
+  );
 
   // Quick Add Transaction Modal
   const [txModal, setTxModal] = useState<'expense' | 'income' | null>(null);
@@ -116,7 +145,7 @@ export default function LedgerHome() {
   const dotClient = useMemo(() => createDotIdClient({ appId: 'ledger' }), []);
 
   useEffect(() => {
-    setState(loadLedgerState());
+    setRawState(loadLedgerState());
     setHydrated(true);
     const savedTheme = window.localStorage.getItem('dot_ledger:theme');
     if (savedTheme === 'dark' || savedTheme === 'light') {
@@ -133,6 +162,98 @@ export default function LedgerHome() {
   useEffect(() => {
     if (hydrated) saveLedgerState(state);
   }, [state, hydrated]);
+
+  const runCloudSync = useCallback(async (session: DotSession | null) => {
+    if (!session) {
+      setSyncStatus('offline');
+      setSyncError('');
+      return;
+    }
+    if (!isCloudSyncConfigured()) {
+      setSyncStatus('unconfigured');
+      setSyncError('');
+      return;
+    }
+    setSyncStatus('syncing');
+    setSyncError('');
+    const result = await syncLedgerWithCloud(session, stateRef.current);
+    setSyncStatus(result.status);
+    setSyncError(result.error || '');
+    if (result.status === 'synced') {
+      dirtyRef.current = false;
+      setLastSyncedAt(
+        new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      );
+      if (result.direction === 'pulled') {
+        setRawState(result.state);
+        saveLedgerState(result.state);
+      } else if (result.direction === 'pushed') {
+        setRawState(result.state);
+        saveLedgerState(result.state);
+      }
+    }
+  }, []);
+
+  // Initial sync on sign-in / hydration
+  useEffect(() => {
+    if (!hydrated) return;
+    runCloudSync(dotSession);
+  }, [hydrated, dotSession, runCloudSync]);
+
+  // Debounced auto-push whenever local state changes while signed in
+  useEffect(() => {
+    if (!hydrated || !dotSession || !dirtyRef.current || !isCloudSyncConfigured()) return;
+    setSyncStatus('syncing');
+    const timer = window.setTimeout(async () => {
+      const res = await pushLedgerToCloud(dotSession, stateRef.current);
+      if (res.ok) {
+        dirtyRef.current = false;
+        setSyncStatus('synced');
+        setSyncError('');
+        setLastSyncedAt(
+          new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+        );
+      } else {
+        setSyncStatus(res.setupRequired ? 'setup-required' : 'error');
+        setSyncError(res.error || 'Sync failed');
+      }
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [state, hydrated, dotSession]);
+
+  // Auto-pull when user returns to tab (e.g. after logging on phone)
+  useEffect(() => {
+    if (!dotSession || !isCloudSyncConfigured()) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && !dirtyRef.current) {
+        runCloudSync(dotSession);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [dotSession, runCloudSync]);
+
+  function exportJsonBackup() {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ledger-backup-${todayIso()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function importJsonBackup(file: File | null) {
+    if (!file) return;
+    file.text().then((txt) => {
+      try {
+        const parsed = JSON.parse(txt) as Partial<LedgerState>;
+        setState(normalizeLedgerState(parsed));
+      } catch {
+        // ignore invalid json
+      }
+    });
+  }
 
   function toggleTheme() {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -478,19 +599,68 @@ export default function LedgerHome() {
           </div>
         </div>
 
-        <div className="sidebar-footer">
-          {dotSession ? (
-            <button type="button" className="btn sm" onClick={() => dotClient.signOut()} title={`Signed in as ${dotSession.user.email}`}>
-              {dotSession.user.name} · Out
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, padding: '0 4px' }}>
+            <span
+              className={`pill ${
+                syncStatus === 'synced'
+                  ? 'good'
+                  : syncStatus === 'syncing'
+                    ? 'blue'
+                    : syncStatus === 'error' || syncStatus === 'setup-required'
+                      ? 'warn'
+                      : 'neutral'
+              }`}
+              title={syncError || (lastSyncedAt ? `Last synced ${lastSyncedAt}` : 'Local browser storage')}
+            >
+              {syncStatus === 'synced' ? (
+                <>
+                  <Cloud size={12} /> Synced{lastSyncedAt ? ` · ${lastSyncedAt}` : ''}
+                </>
+              ) : syncStatus === 'syncing' ? (
+                <>
+                  <RefreshCw size={12} /> Syncing…
+                </>
+              ) : syncStatus === 'setup-required' ? (
+                <>
+                  <CloudOff size={12} /> DB Setup Needed
+                </>
+              ) : syncStatus === 'error' ? (
+                <>
+                  <CloudOff size={12} /> Sync Retry
+                </>
+              ) : (
+                <>
+                  <CloudOff size={12} /> Local Only
+                </>
+              )}
+            </span>
+            {dotSession && (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => runCloudSync(dotSession)}
+                title="Sync now"
+                aria-label="Sync now"
+              >
+                <RefreshCw size={14} />
+              </button>
+            )}
+          </div>
+          <div className="sidebar-footer">
+            {dotSession ? (
+              <button type="button" className="btn sm" onClick={() => dotClient.signOut()} title={`Signed in as ${dotSession.user.email}`}>
+                {dotSession.user.name} · Out
+              </button>
+            ) : (
+              <button type="button" className="btn sm primary" onClick={() => dotClient.signIn({ returnTo: window.location.href })}>
+                <Cloud size={13} /> Sync (Dot ID)
+              </button>
+            )}
+            <button type="button" className="icon-btn" onClick={toggleTheme} aria-label="Toggle theme">
+              {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
             </button>
-          ) : (
-            <button type="button" className="btn sm" onClick={() => dotClient.signIn({ returnTo: window.location.href })}>
-              Sign in (Dot ID)
-            </button>
-          )}
-          <button type="button" className="icon-btn" onClick={toggleTheme} aria-label="Toggle theme">
-            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-          </button>
+          </div>
         </div>
       </aside>
 
@@ -1197,6 +1367,58 @@ export default function LedgerHome() {
                   />
                 </label>
               )}
+            </div>
+
+            <div style={{ paddingTop: 14, borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 15 }}>Cloud Database & Cross-Device Sync</h3>
+                  <p style={{ margin: '3px 0 0', fontSize: 13, color: 'var(--muted)' }}>
+                    {dotSession
+                      ? `Signed in as ${dotSession.user.email} — changes auto-sync to your private Supabase database.`
+                      : 'Sign in with Dot ID to sync your expenses, EMIs, recharges & wishlist across phone and laptop.'}
+                  </p>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {dotSession ? (
+                    <>
+                      <button type="button" className="btn sm primary" onClick={() => runCloudSync(dotSession)}>
+                        <RefreshCw size={13} /> Sync Now
+                      </button>
+                      <button type="button" className="btn sm" onClick={() => dotClient.signOut()}>
+                        Sign Out
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn sm primary"
+                      onClick={() => dotClient.signIn({ returnTo: window.location.href })}
+                    >
+                      <Cloud size={13} /> Connect Dot ID for Cloud Sync
+                    </button>
+                  )}
+                </div>
+              </div>
+              {syncError && (
+                <div className="list-row" style={{ background: 'var(--warn-bg)', color: 'var(--warn)', fontSize: 13 }}>
+                  <span>{syncError}</span>
+                </div>
+              )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <button type="button" className="btn sm" onClick={exportJsonBackup}>
+                  <Download size={13} /> Export JSON Backup
+                </button>
+                <label className="btn sm" style={{ cursor: 'pointer' }}>
+                  <Upload size={13} /> Import JSON Backup
+                  <input
+                    type="file"
+                    accept="application/json"
+                    style={{ display: 'none' }}
+                    onChange={(e) => importJsonBackup(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+              </div>
             </div>
           </div>
         )}
