@@ -4,6 +4,7 @@ export type ExpenseCategory =
   | 'Petrol'
   | 'Personal'
   | 'Shopping'
+  | 'Recharge'
   | 'Bills'
   | 'EMI'
   | 'Other';
@@ -45,15 +46,30 @@ export interface WishItem {
   priority: WishPriority;
   note?: string;
   purchasedAt?: string;
+  unplanned?: boolean;
+}
+
+export interface RechargeRecord {
+  id: string;
+  planLabel: string; // e.g. "1-Month Plan" | "3-Month Plan" | "Custom"
+  amount: number;
+  validityDays: number;
+  date: string; // YYYY-MM-DD
+  nextDueDate: string; // YYYY-MM-DD
+  txId?: string;
 }
 
 export interface LedgerSettings {
   openingBalance: number;
   monthlySalary: number;
   salaryDay: number; // default 7 (7th of every month)
-  dailyBudget: number; // estimated daily expense (e.g. 250)
+  dailyBudget: number;
   emergencyBufferEnabled: boolean;
-  emergencyBuffer: number; // optional safety cushion (default 0 / off)
+  emergencyBuffer: number;
+  rechargeMonthlyPrice: number;
+  rechargeMonthlyDays: number;
+  recharge3MonthPrice: number;
+  recharge3MonthDays: number;
 }
 
 export interface LedgerState {
@@ -61,6 +77,7 @@ export interface LedgerState {
   transactions: Transaction[];
   emis: EmiItem[];
   wishlist: WishItem[];
+  recharges: RechargeRecord[];
 }
 
 export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
@@ -69,6 +86,7 @@ export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   'Petrol',
   'Personal',
   'Shopping',
+  'Recharge',
   'Bills',
   'EMI',
   'Other',
@@ -80,6 +98,18 @@ const STORAGE_KEY = 'dot_ledger:state:v1';
 
 export function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
+}
+
+export function addDaysIso(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T00:00:00`);
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export function daysBetween(fromIso: string, toIso: string): number {
+  const a = new Date(`${fromIso}T00:00:00`).getTime();
+  const b = new Date(`${toIso}T00:00:00`).getTime();
+  return Math.round((b - a) / (24 * 60 * 60 * 1000));
 }
 
 export function currentMonthKey(date = new Date()): string {
@@ -95,7 +125,6 @@ export function formatInr(n: number): string {
   return `${neg}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
 }
 
-/** Days remaining until the next salary day (e.g. 7th of the month). */
 export function daysUntilSalary(salaryDay: number, now = new Date()): number {
   const day = Math.max(1, Math.min(28, Math.floor(salaryDay || 7)));
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -115,10 +144,15 @@ export function defaultLedgerState(): LedgerState {
       dailyBudget: 250,
       emergencyBufferEnabled: false,
       emergencyBuffer: 5000,
+      rechargeMonthlyPrice: 299,
+      rechargeMonthlyDays: 28,
+      recharge3MonthPrice: 799,
+      recharge3MonthDays: 84,
     },
     transactions: [],
     emis: [],
     wishlist: [],
+    recharges: [],
   };
 }
 
@@ -134,6 +168,7 @@ export function loadLedgerState(): LedgerState {
       transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
       emis: Array.isArray(parsed.emis) ? parsed.emis : [],
       wishlist: Array.isArray(parsed.wishlist) ? parsed.wishlist : [],
+      recharges: Array.isArray(parsed.recharges) ? parsed.recharges : [],
     };
   } catch {
     return defaultLedgerState();
@@ -241,6 +276,147 @@ export function computeSummary(state: LedgerState, now = new Date()): FinancialS
     avgDailySpend,
     byCategory,
   };
+}
+
+export interface RangeReport {
+  from: string;
+  to: string;
+  days: number;
+  income: number;
+  expense: number;
+  netSavings: number;
+  dailySpend: number;
+  personalSpend: number;
+  rechargeSpend: number;
+  emiPaidByMe: number;
+  emiPaidByOthers: { name: string; amount: number; count: number }[];
+  totalEmiByFamily: number;
+  avgPerDay: number;
+  byCategory: { category: string; amount: number; pct: number }[];
+  transactions: Transaction[];
+  guidance: string[];
+}
+
+export function computeRangeReport(state: LedgerState, from: string, to: string): RangeReport {
+  const txs = state.transactions.filter((t) => t.date >= from && t.date <= to);
+  let income = 0;
+  let expense = 0;
+  let dailySpend = 0;
+  let personalSpend = 0;
+  let rechargeSpend = 0;
+  let emiPaidByMe = 0;
+  const catMap = new Map<string, number>();
+
+  for (const t of txs) {
+    if (t.type === 'income') {
+      income += t.amount;
+    } else {
+      expense += t.amount;
+      catMap.set(t.category, (catMap.get(t.category) ?? 0) + t.amount);
+      if (['Daily', 'Food', 'Petrol'].includes(t.category)) dailySpend += t.amount;
+      if (['Personal', 'Shopping'].includes(t.category)) personalSpend += t.amount;
+      if (t.category === 'Recharge') rechargeSpend += t.amount;
+      if (t.category === 'EMI') emiPaidByMe += t.amount;
+    }
+  }
+
+  // Count EMIs paid by Bhai / Pitaji / Family within [from, to]
+  const familyMap = new Map<string, { amount: number; count: number }>();
+  for (const emi of state.emis) {
+    for (const rec of Object.values(emi.payments)) {
+      if (rec.paidAt >= from && rec.paidAt <= to && !rec.deductedFromMe) {
+        const cur = familyMap.get(rec.paidBy) ?? { amount: 0, count: 0 };
+        cur.amount += emi.amount;
+        cur.count += 1;
+        familyMap.set(rec.paidBy, cur);
+      }
+    }
+  }
+  const emiPaidByOthers = [...familyMap.entries()]
+    .map(([name, v]) => ({ name, amount: v.amount, count: v.count }))
+    .sort((a, b) => b.amount - a.amount);
+  const totalEmiByFamily = emiPaidByOthers.reduce((s, x) => s + x.amount, 0);
+
+  const days = Math.max(1, daysBetween(from, to) + 1);
+  const avgPerDay = expense / days;
+  const byCategory = [...catMap.entries()]
+    .map(([category, amount]) => ({
+      category,
+      amount,
+      pct: expense > 0 ? (amount / expense) * 100 : 0,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const guidance: string[] = [];
+  if (expense > 0) {
+    const personalPct = Math.round((personalSpend / expense) * 100);
+    if (personalPct >= 35) {
+      guidance.push(
+        `Personal & Shopping spend ${personalPct}% (${formatInr(personalSpend)}) hai — isko 20–25% ke andar rakhne se wishlist items jaldi safe honge.`,
+      );
+    } else if (personalSpend > 0) {
+      guidance.push(`Personal spend control mein hai (${personalPct}% · ${formatInr(personalSpend)}).`);
+    }
+    if (state.settings.dailyBudget > 0 && avgPerDay > state.settings.dailyBudget) {
+      guidance.push(
+        `Aapka daily average (${formatInr(avgPerDay)}/day) aapke set budget (${formatInr(state.settings.dailyBudget)}/day) se ${formatInr(avgPerDay - state.settings.dailyBudget)}/day zyada chal raha hai.`,
+      );
+    } else if (state.settings.dailyBudget > 0) {
+      guidance.push(`Daily average (${formatInr(avgPerDay)}/day) aapke ${formatInr(state.settings.dailyBudget)}/day budget ke andar hai.`);
+    }
+  }
+  if (totalEmiByFamily > 0) {
+    const who = emiPaidByOthers.map((x) => `${x.name} (${formatInr(x.amount)})`).join(', ');
+    guidance.push(`Is period mein family ne ${formatInr(totalEmiByFamily)} ki EMIs cover ki: ${who}.`);
+  }
+  if (income > 0) {
+    const saveRate = Math.round(((income - expense) / income) * 100);
+    guidance.push(
+      saveRate >= 20
+        ? `Great savings rate: ${saveRate}% (${formatInr(income - expense)} net saved).`
+        : `Savings rate ${saveRate}% hai — next cycle mein kam se kam 20% save karne ka target rakhein.`,
+    );
+  }
+  if (guidance.length === 0) {
+    guidance.push('Is date range mein expenses aur EMIs log hone par yahan automatic personalized money guidance dikhegi.');
+  }
+
+  return {
+    from,
+    to,
+    days,
+    income,
+    expense,
+    netSavings: income - expense,
+    dailySpend,
+    personalSpend,
+    rechargeSpend,
+    emiPaidByMe,
+    emiPaidByOthers,
+    totalEmiByFamily,
+    avgPerDay,
+    byCategory,
+    transactions: txs,
+    guidance,
+  };
+}
+
+export function rangeReportToCsv(r: RangeReport): string {
+  const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const lines = [
+    ['Ledger Report', `${r.from} to ${r.to}`].map(esc).join(','),
+    ['Total Income', r.income].map(esc).join(','),
+    ['Total Spent', r.expense].map(esc).join(','),
+    ['Daily Spend', r.dailySpend].map(esc).join(','),
+    ['Personal & Shopping', r.personalSpend].map(esc).join(','),
+    ['Phone Recharges', r.rechargeSpend].map(esc).join(','),
+    ['EMIs Paid by Me', r.emiPaidByMe].map(esc).join(','),
+    ...r.emiPaidByOthers.map((f) => [`EMI Paid by ${f.name}`, f.amount].map(esc).join(',')),
+    '',
+    ['Date', 'Type', 'Title', 'Category', 'Amount (INR)', 'Note'].map(esc).join(','),
+    ...r.transactions.map((t) => [t.date, t.type, t.title, t.category, t.amount, t.note ?? ''].map(esc).join(',')),
+  ];
+  return lines.join('\n');
 }
 
 export interface AffordabilityVerdict {
