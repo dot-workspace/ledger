@@ -6,16 +6,16 @@ import {
   ArrowUpRight,
   CalendarClock,
   CheckCircle2,
+  LayoutDashboard,
   Moon,
   Plus,
+  ReceiptText,
   Settings,
   ShoppingBag,
   Sun,
   Trash2,
   Undo2,
-  Wallet,
 } from 'lucide-react';
-import { defineAppSwitcher } from '@dot-workspace/app-switcher';
 import { defineAskDobal } from '@dot-workspace/ask-dobal';
 import { createDotIdClient, type DotSession } from '@dot-workspace/dot-id';
 import {
@@ -37,14 +37,15 @@ import {
   type WishPriority,
 } from '@/lib/ledger';
 
-type Tab = 'overview' | 'wishlist' | 'emis' | 'settings';
+type Tab = 'dashboard' | 'transactions' | 'wishlist' | 'emis' | 'settings';
 
 export default function LedgerHome() {
   const [state, setState] = useState<LedgerState>(defaultLedgerState);
   const [hydrated, setHydrated] = useState(false);
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>('dashboard');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [dotSession, setDotSession] = useState<DotSession | null>(null);
+  const [txFilter, setTxFilter] = useState<'all' | 'expense' | 'income'>('all');
 
   // Quick Add Transaction Modal
   const [txModal, setTxModal] = useState<'expense' | 'income' | null>(null);
@@ -80,7 +81,6 @@ export default function LedgerHome() {
       setTheme(savedTheme);
       document.documentElement.setAttribute('data-theme', savedTheme);
     }
-    defineAppSwitcher();
     defineAskDobal();
     setDotSession(dotClient.getSession());
     const unsub = dotClient.onAuthChange(setDotSession);
@@ -272,119 +272,150 @@ export default function LedgerHome() {
 
   const pendingWishes = state.wishlist.filter((w) => !w.purchasedAt);
   const boughtWishes = state.wishlist.filter((w) => Boolean(w.purchasedAt));
+  const pendingEmisCount = state.emis.filter((e) => !e.payments[summary.monthKey]).length;
+  const visibleTxs = state.transactions.filter((t) => txFilter === 'all' || t.type === txFilter);
 
   return (
-    <div className="shell">
-      <header className="topbar">
-        <div className="brand">
+    <div className="app-layout">
+      {/* Mobile Top Bar */}
+      <header className="mobile-bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
           <img src="/favicon.svg" alt="Ledger" width={26} height={26} />
-          <span>Ledger</span>
+          <strong style={{ fontSize: 16 }}>Ledger</strong>
         </div>
-
-        <nav className="tabs" aria-label="Ledger navigation">
-          <button type="button" className={`tab${tab === 'overview' ? ' active' : ''}`} onClick={() => setTab('overview')}>
-            <Wallet size={15} /> Overview
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button type="button" className="btn sm primary" onClick={() => openTxModal('expense')}>
+            <Plus size={14} /> Expense
           </button>
-          <button type="button" className={`tab${tab === 'wishlist' ? ' active' : ''}`} onClick={() => setTab('wishlist')}>
-            <ShoppingBag size={15} /> Wishlist ({pendingWishes.length})
-          </button>
-          <button type="button" className={`tab${tab === 'emis' ? ' active' : ''}`} onClick={() => setTab('emis')}>
-            <CalendarClock size={15} /> EMIs ({state.emis.filter((e) => !e.payments[summary.monthKey]).length})
-          </button>
-          <button type="button" className={`tab${tab === 'settings' ? ' active' : ''}`} onClick={() => setTab('settings')}>
-            <Settings size={15} /> Settings
-          </button>
-        </nav>
-
-        <div className="top-actions">
           <button type="button" className="icon-btn" onClick={toggleTheme} aria-label="Toggle theme">
             {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
           </button>
-          {dotSession ? (
-            <button type="button" className="btn sm" onClick={() => dotClient.signOut()}>
-              {dotSession.user.name} · Sign out
-            </button>
-          ) : (
-            <button type="button" className="btn sm" onClick={() => dotClient.signIn({ returnTo: window.location.href })}>
-              Dot ID
-            </button>
-          )}
-          <dot-app-switcher apps={dotSession ? dotSession.apps.join(',') : ''} />
         </div>
       </header>
 
-      <main className="container">
-        {tab === 'overview' && (
+      {/* Evolve-Inspired Calm Left Sidebar */}
+      <aside className="sidebar">
+        <div className="brand-badge">
+          <img src="/favicon.svg" alt="Ledger" width={36} height={36} />
+          <div>
+            <div className="brand-name">ledger</div>
+            <div className="brand-sub">money clarity</div>
+          </div>
+        </div>
+
+        <nav className="nav-group" aria-label="Primary navigation">
+          <div className="nav-label">Your Money</div>
+          <button type="button" className={`nav-item${tab === 'dashboard' ? ' active' : ''}`} onClick={() => setTab('dashboard')}>
+            <LayoutDashboard size={17} /> Dashboard
+          </button>
+          <button type="button" className={`nav-item${tab === 'transactions' ? ' active' : ''}`} onClick={() => setTab('transactions')}>
+            <ReceiptText size={17} /> Activity
+            <span className="nav-count">{state.transactions.length}</span>
+          </button>
+          <button type="button" className={`nav-item${tab === 'wishlist' ? ' active' : ''}`} onClick={() => setTab('wishlist')}>
+            <ShoppingBag size={17} /> Wishlist
+            <span className="nav-count">{pendingWishes.length}</span>
+          </button>
+          <button type="button" className={`nav-item${tab === 'emis' ? ' active' : ''}`} onClick={() => setTab('emis')}>
+            <CalendarClock size={17} /> EMIs & Bills
+            <span className="nav-count">{pendingEmisCount}</span>
+          </button>
+          <button type="button" className={`nav-item${tab === 'settings' ? ' active' : ''}`} onClick={() => setTab('settings')}>
+            <Settings size={17} /> Settings
+          </button>
+        </nav>
+
+        <div className="salary-card">
+          <div className="salary-card-title">Next Salary ({state.settings.salaryDay}th)</div>
+          <div className="salary-card-days">{summary.daysToSalary} days left</div>
+          <div className="salary-card-sub">
+            Daily avg: {formatInr(summary.avgDailySpend)}/day
+          </div>
+        </div>
+
+        <div className="sidebar-footer">
+          {dotSession ? (
+            <button type="button" className="btn sm" onClick={() => dotClient.signOut()} title={`Signed in as ${dotSession.user.email}`}>
+              {dotSession.user.name} · Out
+            </button>
+          ) : (
+            <button type="button" className="btn sm" onClick={() => dotClient.signIn({ returnTo: window.location.href })}>
+              Sign in (Dot ID)
+            </button>
+          )}
+          <button type="button" className="icon-btn" onClick={toggleTheme} aria-label="Toggle theme">
+            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="main-area">
+        {tab === 'dashboard' && (
           <>
-            <div className="hero-row">
-              <div>
-                <h1>Your Money Overview</h1>
-                <p>
-                  Next salary ({state.settings.salaryDay}th) in <strong>{summary.daysToSalary} days</strong> · Avg spend{' '}
-                  <strong>{formatInr(summary.avgDailySpend)}/day</strong>
-                </p>
+            <section className="hero-wallet">
+              <div className="hero-top">
+                <div>
+                  <div className="hero-kicker">Safe to Spend Right Now</div>
+                  <div className="hero-amount">{formatInr(summary.safeToSpend)}</div>
+                  <div className="hero-sub">
+                    After reserving {formatInr(summary.upcomingUnpaidEmis)} for upcoming EMIs & {formatInr(summary.expectedDailyReserve)} for the next {summary.daysToSalary} days
+                    {summary.activeBuffer > 0 ? ` + ${formatInr(summary.activeBuffer)} buffer` : ''}.
+                  </div>
+                </div>
+                <div className="hero-actions">
+                  <button type="button" className="hero-btn white" onClick={() => openTxModal('expense')}>
+                    <Plus size={16} /> Add Expense
+                  </button>
+                  <button type="button" className="hero-btn glass" onClick={() => openTxModal('income')}>
+                    <ArrowDownLeft size={16} /> Add Income
+                  </button>
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="btn" onClick={() => openTxModal('income')}>
-                  <ArrowDownLeft size={15} color="var(--accent)" /> Add Income
+
+              <div className="hero-strip">
+                <div className="strip-item">
+                  <span>Current Balance</span>
+                  <strong>{formatInr(summary.currentBalance)}</strong>
+                </div>
+                <div className="strip-item">
+                  <span>Spent This Month</span>
+                  <strong>{formatInr(summary.monthExpense)}</strong>
+                </div>
+                <div className="strip-item">
+                  <span>Upcoming EMIs</span>
+                  <strong>{formatInr(summary.upcomingUnpaidEmis)}</strong>
+                </div>
+                <div className="strip-item">
+                  <span>Paid by Family (EMIs)</span>
+                  <strong>{formatInr(summary.monthEmiPaidByFamily)}</strong>
+                </div>
+              </div>
+            </section>
+
+            {state.settings.openingBalance === 0 && state.transactions.length === 0 && (
+              <div className="card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <div>
+                  <strong style={{ fontSize: 15 }}>Welcome to Ledger! Start by setting your current bank balance & salary.</strong>
+                  <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 3 }}>
+                    Once set, Ledger automatically guards your EMIs and tells you what you can safely buy.
+                  </div>
+                </div>
+                <button type="button" className="btn primary" onClick={() => setTab('settings')}>
+                  Setup Balance & Salary
                 </button>
-                <button type="button" className="btn primary" onClick={() => openTxModal('expense')}>
-                  <Plus size={15} /> Add Expense
-                </button>
               </div>
-            </div>
-
-            <div className="kpi-grid">
-              <div className="card">
-                <div className="kpi-label">Current Balance</div>
-                <div className="kpi-val">{formatInr(summary.currentBalance)}</div>
-                <div className="kpi-sub">
-                  {state.settings.openingBalance === 0 && state.transactions.length === 0 ? (
-                    <button type="button" className="btn sm" style={{ marginTop: 6 }} onClick={() => setTab('settings')}>
-                      Set Starting Balance
-                    </button>
-                  ) : (
-                    `Month income: ${formatInr(summary.monthIncome)}`
-                  )}
-                </div>
-              </div>
-
-              <div className="card kpi-safe">
-                <div className="kpi-label">Safe to Spend Now</div>
-                <div className="kpi-val" style={{ color: summary.safeToSpend >= 0 ? 'var(--accent)' : 'var(--bad)' }}>
-                  {formatInr(summary.safeToSpend)}
-                </div>
-                <div className="kpi-sub">
-                  After {formatInr(summary.upcomingUnpaidEmis)} EMIs + {formatInr(summary.expectedDailyReserve)} daily reserve
-                  {summary.activeBuffer > 0 ? ` + ${formatInr(summary.activeBuffer)} buffer` : ''}
-                </div>
-              </div>
-
-              <div className="card">
-                <div className="kpi-label">Reserved for EMIs</div>
-                <div className="kpi-val">{formatInr(summary.upcomingUnpaidEmis)}</div>
-                <div className="kpi-sub">
-                  {summary.monthEmiPaidByFamily > 0
-                    ? `Family paid ${formatInr(summary.monthEmiPaidByFamily)} this month`
-                    : `${state.emis.filter((e) => !e.payments[summary.monthKey]).length} upcoming this month`}
-                </div>
-              </div>
-
-              <div className="card">
-                <div className="kpi-label">Spent This Month</div>
-                <div className="kpi-val">{formatInr(summary.monthExpense)}</div>
-                <div className="kpi-sub">
-                  Daily {formatInr(summary.monthDailySpend)} · Personal {formatInr(summary.monthPersonalSpend)}
-                </div>
-              </div>
-            </div>
+            )}
 
             <div className="grid-2">
               <div className="card">
-                <h3 style={{ margin: '0 0 10px', fontSize: 15 }}>Where Your Money Goes ({summary.monthKey})</h3>
+                <h3 style={{ margin: '0 0 6px', fontSize: 16 }}>Monthly Spend Breakdown</h3>
+                <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--muted)' }}>
+                  Daily: <strong>{formatInr(summary.monthDailySpend)}</strong> · Personal: <strong>{formatInr(summary.monthPersonalSpend)}</strong>
+                </p>
                 {summary.byCategory.length === 0 ? (
                   <p style={{ margin: 0, fontSize: 13.5, color: 'var(--muted)' }}>
-                    No expenses logged yet this month. Tap <strong>+ Add Expense</strong> to start tracking.
+                    No expenses logged yet this month.
                   </p>
                 ) : (
                   summary.byCategory.map((c) => (
@@ -402,29 +433,29 @@ export default function LedgerHome() {
               </div>
 
               <div className="card">
-                <h3 style={{ margin: '0 0 12px', fontSize: 15 }}>Recent Activity</h3>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>Recent Activity</h3>
+                  {state.transactions.length > 5 && (
+                    <button type="button" className="btn sm" onClick={() => setTab('transactions')}>View all</button>
+                  )}
+                </div>
                 {state.transactions.length === 0 ? (
                   <p style={{ margin: 0, fontSize: 13.5, color: 'var(--muted)' }}>
-                    Your daily expenses, salary credits, and freelance income will appear here.
+                    Tap <strong>+ Add Expense</strong> or <strong>+ Add Income</strong> above to log your first entry.
                   </p>
                 ) : (
-                  <div className="list" style={{ maxHeight: 320, overflowY: 'auto' }}>
-                    {state.transactions.slice(0, 15).map((tx) => (
+                  <div className="list">
+                    {state.transactions.slice(0, 6).map((tx) => (
                       <div key={tx.id} className="list-row">
                         <div>
                           <strong style={{ fontSize: 13.5 }}>{tx.title}</strong>
                           <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                            {tx.category} · {tx.date}{tx.note ? ` · ${tx.note}` : ''}
+                            {tx.category} · {tx.date}
                           </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <strong style={{ color: tx.type === 'income' ? 'var(--accent)' : 'var(--ink)', fontVariantNumeric: 'tabular-nums' }}>
-                            {tx.type === 'income' ? '+' : '-'}{formatInr(tx.amount)}
-                          </strong>
-                          <button type="button" className="icon-btn" onClick={() => deleteTx(tx.id)} aria-label="Delete transaction">
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
+                        <strong style={{ color: tx.type === 'income' ? 'var(--accent)' : 'var(--ink)', fontVariantNumeric: 'tabular-nums' }}>
+                          {tx.type === 'income' ? '+' : '-'}{formatInr(tx.amount)}
+                        </strong>
                       </div>
                     ))}
                   </div>
@@ -434,22 +465,72 @@ export default function LedgerHome() {
           </>
         )}
 
+        {tab === 'transactions' && (
+          <>
+            <div className="page-head">
+              <div>
+                <h1>Activity & Ledger</h1>
+                <p>All your daily expenses, personal spending, salary credits, and freelance income.</p>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn" onClick={() => openTxModal('income')}>+ Income</button>
+                <button type="button" className="btn primary" onClick={() => openTxModal('expense')}>+ Expense</button>
+              </div>
+            </div>
+
+            <div className="chip-row">
+              {(['all', 'expense', 'income'] as const).map((f) => (
+                <button key={f} type="button" className={`chip${txFilter === f ? ' active' : ''}`} onClick={() => setTxFilter(f)}>
+                  {f === 'all' ? 'All' : f === 'expense' ? 'Expenses' : 'Income'}
+                </button>
+              ))}
+            </div>
+
+            <div className="card">
+              {visibleTxs.length === 0 ? (
+                <p style={{ margin: 0, color: 'var(--muted)', fontSize: 14 }}>No transactions found.</p>
+              ) : (
+                <div className="list">
+                  {visibleTxs.map((tx) => (
+                    <div key={tx.id} className="list-row">
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{tx.title}</strong>
+                        <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                          {tx.category} · {tx.date}{tx.note ? ` · ${tx.note}` : ''}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <strong style={{ color: tx.type === 'income' ? 'var(--accent)' : 'var(--ink)', fontVariantNumeric: 'tabular-nums' }}>
+                          {tx.type === 'income' ? '+' : '-'}{formatInr(tx.amount)}
+                        </strong>
+                        <button type="button" className="icon-btn" onClick={() => deleteTx(tx.id)} aria-label="Delete">
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
         {tab === 'wishlist' && (
           <>
-            <div className="hero-row">
+            <div className="page-head">
               <div>
                 <h1>Future Purchases — Can I Afford It?</h1>
-                <p>Safe-to-Spend right now: <strong>{formatInr(summary.safeToSpend)}</strong> (after locking upcoming EMIs & daily expenses until {state.settings.salaryDay}th).</p>
+                <p>Safe-to-Spend right now: <strong>{formatInr(summary.safeToSpend)}</strong></p>
               </div>
             </div>
 
             <form className="card form-grid" onSubmit={addWish}>
               <label className="field">
                 Item Name
-                <input className="input" required placeholder="e.g. 27-inch Monitor, Shoes" value={wishName} onChange={(e) => setWishName(e.target.value)} />
+                <input className="input" required placeholder="e.g. Monitor, Shoes, Phone" value={wishName} onChange={(e) => setWishName(e.target.value)} />
               </label>
               <label className="field">
-                Price (₹)
+                Amount (₹)
                 <input className="input" type="number" required min={1} placeholder="3500" value={wishAmount} onChange={(e) => setWishAmount(e.target.value)} />
               </label>
               <label className="field">
@@ -465,32 +546,33 @@ export default function LedgerHome() {
                 <input className="input" placeholder="e.g. Amazon sale" value={wishNote} onChange={(e) => setWishNote(e.target.value)} />
               </label>
               <button type="submit" className="btn primary">
-                <Plus size={15} /> Add to Wishlist
+                <Plus size={15} /> Add Item
               </button>
             </form>
 
             {pendingWishes.length === 0 ? (
-              <div className="card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 32 }}>
-                Add items you plan to buy in the future — Ledger will tell you instantly whether it’s safe to buy now or wait until your {state.settings.salaryDay}th salary!
+              <div className="card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 36 }}>
+                Add items you plan to purchase — Ledger will check your balance, upcoming EMIs, and {state.settings.salaryDay}th salary to guide you!
               </div>
             ) : (
               <div className="list">
                 {pendingWishes.map((item) => {
                   const verdict = evaluateWish(item, summary, state.settings);
                   const pillClass = verdict.status === 'buy' ? 'good' : verdict.status === 'wait' ? 'warn' : 'bad';
+                  const readiness = Math.max(0, Math.min(100, Math.round((Math.max(0, summary.safeToSpend) / item.amount) * 100)));
                   return (
                     <div key={item.id} className="wish-card">
                       <div className="wish-top">
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <strong style={{ fontSize: 16 }}>{item.name}</strong>
+                            <strong style={{ fontSize: 16.5 }}>{item.name}</strong>
                             <span className="pill neutral">{item.priority}</span>
                             <span className={`pill ${pillClass}`}>{verdict.badge}</span>
                           </div>
                           {item.note && <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 3 }}>{item.note}</div>}
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <strong style={{ fontSize: 18, fontVariantNumeric: 'tabular-nums' }}>{formatInr(item.amount)}</strong>
+                          <strong style={{ fontSize: 19, fontVariantNumeric: 'tabular-nums' }}>{formatInr(item.amount)}</strong>
                           <button type="button" className="btn sm primary" onClick={() => markWishPurchased(item)}>
                             <CheckCircle2 size={14} /> Bought
                           </button>
@@ -499,7 +581,13 @@ export default function LedgerHome() {
                           </button>
                         </div>
                       </div>
-                      <div style={{ fontSize: 13, color: 'var(--muted)' }}>{verdict.reason}</div>
+                      <div className="cat-track">
+                        <div className="cat-fill" style={{ width: `${readiness}%` }} />
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13, color: 'var(--muted)' }}>
+                        <span>{verdict.reason}</span>
+                        <strong style={{ flexShrink: 0 }}>{readiness}% ready</strong>
+                      </div>
                     </div>
                   );
                 })}
@@ -524,10 +612,10 @@ export default function LedgerHome() {
 
         {tab === 'emis' && (
           <>
-            <div className="hero-row">
+            <div className="page-head">
               <div>
                 <h1>EMIs & Fixed Monthly Bills</h1>
-                <p>Upcoming EMIs are auto-reserved from Safe-to-Spend. If Bhai or Pitaji pays an EMI, mark it completed with their name — it won’t deduct from your balance!</p>
+                <p>Upcoming EMIs are auto-reserved. If Bhai or Pitaji pays an EMI, mark it completed with their name so it won’t deduct from your balance!</p>
               </div>
             </div>
 
@@ -550,8 +638,8 @@ export default function LedgerHome() {
             </form>
 
             {state.emis.length === 0 ? (
-              <div className="card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 32 }}>
-                Add your recurring EMIs, Rent, SIPs, or Bills with their due dates so Ledger guards them every month.
+              <div className="card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 36 }}>
+                Add your recurring EMIs, Rent, SIPs, or Bills with their due dates so Ledger protects them every month.
               </div>
             ) : (
               <div className="list">
@@ -562,7 +650,7 @@ export default function LedgerHome() {
                       <div className="wish-top">
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <strong style={{ fontSize: 15.5 }}>{emi.name}</strong>
+                            <strong style={{ fontSize: 16 }}>{emi.name}</strong>
                             <span className="pill neutral">Every {emi.dueDay}th</span>
                             {rec ? (
                               <span className={`pill ${rec.deductedFromMe ? 'good' : 'blue'}`}>
@@ -579,7 +667,7 @@ export default function LedgerHome() {
                           )}
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <strong style={{ fontSize: 17 }}>{formatInr(emi.amount)}</strong>
+                          <strong style={{ fontSize: 18 }}>{formatInr(emi.amount)}</strong>
                           {rec ? (
                             <button type="button" className="btn sm" onClick={() => undoEmiPayment(emi)}>
                               <Undo2 size={14} /> Undo
@@ -603,8 +691,13 @@ export default function LedgerHome() {
         )}
 
         {tab === 'settings' && (
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <h2 style={{ margin: 0, fontSize: 18 }}>Balance, Salary Cycle & Safety Settings</h2>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 20 }}>Balance, Salary Cycle & Safety Settings</h2>
+              <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--muted)' }}>
+                Customize your salary date, daily budget estimate, and optional emergency buffer.
+              </p>
+            </div>
             <div className="form-grid">
               <label className="field">
                 Opening / Current Bank Balance (₹)
@@ -676,6 +769,25 @@ export default function LedgerHome() {
           </div>
         )}
       </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="mobile-tabs" aria-label="Mobile navigation">
+        <button type="button" className={tab === 'dashboard' ? 'active' : ''} onClick={() => setTab('dashboard')}>
+          <LayoutDashboard size={18} /> Home
+        </button>
+        <button type="button" className={tab === 'transactions' ? 'active' : ''} onClick={() => setTab('transactions')}>
+          <ReceiptText size={18} /> Activity
+        </button>
+        <button type="button" className={tab === 'wishlist' ? 'active' : ''} onClick={() => setTab('wishlist')}>
+          <ShoppingBag size={18} /> Wishlist
+        </button>
+        <button type="button" className={tab === 'emis' ? 'active' : ''} onClick={() => setTab('emis')}>
+          <CalendarClock size={18} /> EMIs
+        </button>
+        <button type="button" className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
+          <Settings size={18} /> Settings
+        </button>
+      </nav>
 
       {/* Quick Add Expense / Income Modal */}
       {txModal && (
