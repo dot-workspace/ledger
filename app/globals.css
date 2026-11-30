@@ -89,7 +89,7 @@ html, body {
 }
 .mobile-brand-btn:hover { background: var(--surface-2); }
 .sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.drawer-close { display: none; }
+.icon-btn.drawer-close { display: none; }
 .drawer-backdrop { display: none; }
 .brand-name { font-size: 20px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; }
 .brand-sub { font-size: 10px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
@@ -283,7 +283,7 @@ html, body {
     box-shadow: 16px 0 40px rgba(0, 0, 0, 0.22);
   }
   .sidebar.open { transform: translateX(0); }
-  .drawer-close { display: grid; }
+  .icon-btn.drawer-close { display: grid; }
   .drawer-backdrop {
     display: block; position: fixed; inset: 0; z-index: 45;
     background: rgba(6, 20, 15, 0.45); backdrop-filter: blur(4px);
