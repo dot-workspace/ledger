@@ -160,12 +160,34 @@ export function defaultLedgerState(): LedgerState {
 export function normalizeLedgerState(raw: Partial<LedgerState> | null | undefined): LedgerState {
   const def = defaultLedgerState();
   if (!raw || typeof raw !== 'object') return def;
+  const settings = { ...def.settings, ...(raw.settings ?? {}) };
+  const transactions = Array.isArray(raw.transactions) ? raw.transactions : [];
+  const emis = Array.isArray(raw.emis) ? raw.emis : [];
+  const wishlist = Array.isArray(raw.wishlist) ? raw.wishlist : [];
+  const recharges = Array.isArray(raw.recharges) ? raw.recharges : [];
+
+  // Auto-clean untouched legacy defaults for users who haven't entered any data yet
+  const isFreshAccount =
+    settings.openingBalance === 0 &&
+    settings.monthlySalary === 0 &&
+    transactions.length === 0 &&
+    emis.length === 0 &&
+    wishlist.length === 0 &&
+    recharges.length === 0;
+
+  if (isFreshAccount) {
+    if (settings.dailyBudget === 250) settings.dailyBudget = 0;
+    if (settings.emergencyBuffer === 5000 && !settings.emergencyBufferEnabled) settings.emergencyBuffer = 0;
+    if (settings.rechargeMonthlyPrice === 299) settings.rechargeMonthlyPrice = 0;
+    if (settings.recharge3MonthPrice === 799) settings.recharge3MonthPrice = 0;
+  }
+
   return {
-    settings: { ...def.settings, ...(raw.settings ?? {}) },
-    transactions: Array.isArray(raw.transactions) ? raw.transactions : [],
-    emis: Array.isArray(raw.emis) ? raw.emis : [],
-    wishlist: Array.isArray(raw.wishlist) ? raw.wishlist : [],
-    recharges: Array.isArray(raw.recharges) ? raw.recharges : [],
+    settings,
+    transactions,
+    emis,
+    wishlist,
+    recharges,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
   };
 }
