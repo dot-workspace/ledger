@@ -54,6 +54,8 @@ html, body {
   background: var(--bg-grad); background-attachment: fixed;
   color: var(--ink);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  overflow-x: clip;
+  max-width: 100vw;
 }
 
 /* Evolve-inspired 2-column Workspace Shell */
@@ -61,6 +63,8 @@ html, body {
   min-height: 100vh;
   display: grid;
   grid-template-columns: 256px minmax(0, 1fr);
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 /* Calm Frosted Left Sidebar */
@@ -196,8 +200,10 @@ html, body {
   border-radius: 20px;
   padding: 20px 22px;
   box-shadow: var(--shadow);
+  min-width: 0;
+  max-width: 100%;
 }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 18px; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -225,7 +231,7 @@ html, body {
 .pill.blue { background: var(--blue-bg); color: var(--blue); }
 .pill.neutral { background: var(--surface-2); color: var(--muted); }
 
-.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 12px; align-items: end; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .input, .select {
   width: 100%; padding: 10px 13px; border-radius: 12px; border: 1px solid var(--line);
