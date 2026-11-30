@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ledger-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#34D399"/>
+      <stop offset="0.5" stop-color="#10B981"/>
+      <stop offset="1" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="ledger-flap" x1="12" y1="16" x2="52" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.08"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Sleek Google Workspace-style rounded squircle -->
+  <rect x="6" y="6" width="52" height="52" rx="14" fill="url(#ledger-bg)"/>
+
+  <!-- Subtle top glass sheen -->
+  <path d="M20 6 H44 C51.732 6 58 12.268 58 20 V22 C44 28 24 28 6 22 V20 C6 12.268 12.268 6 20 6 Z" fill="url(#ledger-flap)"/>
+
+  <!-- Minimal white wallet / ledger card silhouette -->
+  <rect x="15" y="20" width="34" height="25" rx="6" fill="#FFFFFF" opacity="0.96"/>
+  <!-- Crisp Rupee (₹) glyph inside wallet -->
+  <path d="M23 27.2 H33 M23 31.2 H33 M27 27.2 C30.2 27.2 31.2 29 31.2 30.8 C31.2 33 29.4 34.4 26.2 34.4 H24.5 L31.5 39.8" stroke="#059669" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Signature warm gold Dot clasp on right edge of wallet -->
+  <rect x="37.5" y="28.5" width="13.5" height="8" rx="4" fill="#047857"/>
+  <circle cx="42" cy="32.5" r="2.3" fill="#FDD663"/>
+</svg>
