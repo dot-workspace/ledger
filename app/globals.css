@@ -77,7 +77,20 @@ html, body {
 .brand-badge {
   display: flex; align-items: center; gap: 11px;
   padding: 6px 8px;
+  border: 0; background: transparent; color: inherit; font: inherit;
+  text-align: left; cursor: pointer; border-radius: 12px;
+  transition: background-color 0.15s;
 }
+.brand-badge:hover { background: var(--surface-2); }
+.mobile-brand-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  border: 0; background: transparent; color: var(--ink); font: inherit;
+  cursor: pointer; padding: 4px 6px; border-radius: 10px;
+}
+.mobile-brand-btn:hover { background: var(--surface-2); }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.drawer-close { display: none; }
+.drawer-backdrop { display: none; }
 .brand-name { font-size: 20px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; }
 .brand-sub { font-size: 10px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
 
@@ -262,24 +275,26 @@ html, body {
 
 @media (max-width: 860px) {
   .app-layout { grid-template-columns: 1fr; }
-  .sidebar { display: none; }
+  .sidebar {
+    position: fixed; top: 0; left: 0; bottom: 0; z-index: 50;
+    width: min(290px, 84vw); height: 100vh;
+    transform: translateX(-105%);
+    transition: transform 0.22s ease;
+    box-shadow: 16px 0 40px rgba(0, 0, 0, 0.22);
+  }
+  .sidebar.open { transform: translateX(0); }
+  .drawer-close { display: grid; }
+  .drawer-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 45;
+    background: rgba(6, 20, 15, 0.45); backdrop-filter: blur(4px);
+  }
   .mobile-bar {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     position: sticky; top: 0; z-index: 30;
     padding: 10px 14px; background: var(--sidebar); backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
     border-bottom: 1px solid var(--line);
   }
-  .mobile-tabs {
-    position: fixed; bottom: 0; left: 0; right: 0; z-index: 35;
-    display: flex; justify-content: space-around;
-    background: var(--sidebar); backdrop-filter: blur(18px);
-    border-top: 1px solid var(--line); padding: 8px 6px;
-  }
-  .mobile-tabs button {
-    border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11px; font-weight: 600;
-    display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 10px; border-radius: 10px;
-  }
-  .mobile-tabs button.active { color: var(--accent); background: var(--accent-soft); }
-  .main-area { padding: 18px 16px 110px; }
+  .main-area { padding: 18px 16px 96px; }
   .hero-amount { font-size: 32px; }
 }
