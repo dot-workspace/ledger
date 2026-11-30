@@ -11,6 +11,7 @@ import {
   CloudOff,
   Download,
   LayoutDashboard,
+  Menu,
   Moon,
   Plus,
   ReceiptText,
@@ -23,6 +24,7 @@ import {
   Trash2,
   Undo2,
   Upload,
+  X,
 } from 'lucide-react';
 import { defineAskDobal } from '@dot-workspace/ask-dobal';
 import { createDotIdClient, type DotSession } from '@dot-workspace/dot-id';
@@ -80,6 +82,7 @@ export default function LedgerHome() {
   const [state, setRawState] = useState<LedgerState>(defaultLedgerState);
   const [hydrated, setHydrated] = useState(false);
   const [tab, setTab] = useState<Tab>('dashboard');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [dotSession, setDotSession] = useState<DotSession | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('offline');
@@ -538,13 +541,33 @@ export default function LedgerHome() {
   const pendingEmisCount = state.emis.filter((e) => !e.payments[summary.monthKey]).length;
   const visibleTxs = state.transactions.filter((t) => txFilter === 'all' || t.type === txFilter);
 
+  function selectTab(next: Tab) {
+    setTab(next);
+    setMenuOpen(false);
+    if (typeof window !== 'undefined') window.scrollTo(0, 0);
+  }
+
+  function goHome() {
+    selectTab('dashboard');
+  }
+
   return (
     <div className="app-layout">
       {/* Mobile Top Bar */}
       <header className="mobile-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-          <img src="/favicon.svg" alt="Ledger" width={26} height={26} />
-          <strong style={{ fontSize: 16 }}>Ledger</strong>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Open menu"
+            onClick={() => setMenuOpen(true)}
+          >
+            <Menu size={20} />
+          </button>
+          <button type="button" className="mobile-brand-btn" onClick={goHome} aria-label="Ledger Home">
+            <img src="/favicon.svg" alt="Ledger" width={26} height={26} />
+            <strong style={{ fontSize: 16 }}>Ledger</strong>
+          </button>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button type="button" className="btn sm primary" onClick={() => openTxModal('expense')}>
@@ -556,37 +579,49 @@ export default function LedgerHome() {
         </div>
       </header>
 
-      {/* Evolve-Inspired Calm Left Sidebar */}
-      <aside className="sidebar">
-        <div className="brand-badge">
-          <img src="/favicon.svg" alt="Ledger" width={36} height={36} />
-          <div>
-            <div className="brand-name">ledger</div>
-            <div className="brand-sub">money clarity</div>
-          </div>
+      {menuOpen && <div className="drawer-backdrop" onClick={() => setMenuOpen(false)} />}
+
+      {/* Evolve-Inspired Calm Left Sidebar (also slides out on mobile) */}
+      <aside className={`sidebar${menuOpen ? ' open' : ''}`}>
+        <div className="sidebar-head">
+          <button type="button" className="brand-badge" onClick={goHome} aria-label="Ledger Home">
+            <img src="/favicon.svg" alt="Ledger" width={36} height={36} />
+            <div>
+              <div className="brand-name">ledger</div>
+              <div className="brand-sub">money clarity</div>
+            </div>
+          </button>
+          <button
+            type="button"
+            className="icon-btn drawer-close"
+            aria-label="Close menu"
+            onClick={() => setMenuOpen(false)}
+          >
+            <X size={19} />
+          </button>
         </div>
 
         <nav className="nav-group" aria-label="Primary navigation">
           <div className="nav-label">Your Money</div>
-          <button type="button" className={`nav-item${tab === 'dashboard' ? ' active' : ''}`} onClick={() => setTab('dashboard')}>
+          <button type="button" className={`nav-item${tab === 'dashboard' ? ' active' : ''}`} onClick={() => selectTab('dashboard')}>
             <LayoutDashboard size={17} /> Dashboard
           </button>
-          <button type="button" className={`nav-item${tab === 'transactions' ? ' active' : ''}`} onClick={() => setTab('transactions')}>
+          <button type="button" className={`nav-item${tab === 'transactions' ? ' active' : ''}`} onClick={() => selectTab('transactions')}>
             <ReceiptText size={17} /> Activity
             <span className="nav-count">{state.transactions.length}</span>
           </button>
-          <button type="button" className={`nav-item${tab === 'wishlist' ? ' active' : ''}`} onClick={() => setTab('wishlist')}>
-            <ShoppingBag size={17} /> Purchases & Wish
+          <button type="button" className={`nav-item${tab === 'wishlist' ? ' active' : ''}`} onClick={() => selectTab('wishlist')}>
+            <ShoppingBag size={17} /> Purchases &amp; Wish
             <span className="nav-count">{pendingWishes.length}</span>
           </button>
-          <button type="button" className={`nav-item${tab === 'emis' ? ' active' : ''}`} onClick={() => setTab('emis')}>
-            <CalendarClock size={17} /> EMIs & Recharge
+          <button type="button" className={`nav-item${tab === 'emis' ? ' active' : ''}`} onClick={() => selectTab('emis')}>
+            <CalendarClock size={17} /> EMIs &amp; Recharge
             <span className="nav-count">{pendingEmisCount}</span>
           </button>
-          <button type="button" className={`nav-item${tab === 'reports' ? ' active' : ''}`} onClick={() => setTab('reports')}>
-            <BarChart3 size={17} /> Reports & Guide
+          <button type="button" className={`nav-item${tab === 'reports' ? ' active' : ''}`} onClick={() => selectTab('reports')}>
+            <BarChart3 size={17} /> Reports &amp; Guide
           </button>
-          <button type="button" className={`nav-item${tab === 'settings' ? ' active' : ''}`} onClick={() => setTab('settings')}>
+          <button type="button" className={`nav-item${tab === 'settings' ? ' active' : ''}`} onClick={() => selectTab('settings')}>
             <Settings size={17} /> Settings
           </button>
         </nav>
@@ -725,20 +760,32 @@ export default function LedgerHome() {
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => applyPhoneRecharge('1-Month Plan', state.settings.rechargeMonthlyPrice, state.settings.rechargeMonthlyDays)}
-                >
-                  1-Month ({formatInr(state.settings.rechargeMonthlyPrice)})
-                </button>
-                <button
-                  type="button"
-                  className="btn sm primary"
-                  onClick={() => applyPhoneRecharge('3-Month Plan', state.settings.recharge3MonthPrice, state.settings.recharge3MonthDays)}
-                >
-                  3-Month ({formatInr(state.settings.recharge3MonthPrice)})
-                </button>
+                {state.settings.rechargeMonthlyPrice <= 0 && state.settings.recharge3MonthPrice <= 0 ? (
+                  <button type="button" className="btn sm primary" onClick={() => selectTab('settings')}>
+                    Set Recharge Plans
+                  </button>
+                ) : (
+                  <>
+                    {state.settings.rechargeMonthlyPrice > 0 && (
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => applyPhoneRecharge('1-Month Plan', state.settings.rechargeMonthlyPrice, state.settings.rechargeMonthlyDays)}
+                      >
+                        1-Month ({formatInr(state.settings.rechargeMonthlyPrice)})
+                      </button>
+                    )}
+                    {state.settings.recharge3MonthPrice > 0 && (
+                      <button
+                        type="button"
+                        className="btn sm primary"
+                        onClick={() => applyPhoneRecharge('3-Month Plan', state.settings.recharge3MonthPrice, state.settings.recharge3MonthDays)}
+                      >
+                        3-Month ({formatInr(state.settings.recharge3MonthPrice)})
+                      </button>
+                    )}
+                  </>
+                )}
               </div>
             </div>
 
@@ -1423,25 +1470,6 @@ export default function LedgerHome() {
           </div>
         )}
       </main>
-
-      {/* Mobile Bottom Navigation */}
-      <nav className="mobile-tabs" aria-label="Mobile navigation">
-        <button type="button" className={tab === 'dashboard' ? 'active' : ''} onClick={() => setTab('dashboard')}>
-          <LayoutDashboard size={17} /> Home
-        </button>
-        <button type="button" className={tab === 'wishlist' ? 'active' : ''} onClick={() => setTab('wishlist')}>
-          <ShoppingBag size={17} /> Buy
-        </button>
-        <button type="button" className={tab === 'emis' ? 'active' : ''} onClick={() => setTab('emis')}>
-          <CalendarClock size={17} /> EMIs
-        </button>
-        <button type="button" className={tab === 'reports' ? 'active' : ''} onClick={() => setTab('reports')}>
-          <BarChart3 size={17} /> Reports
-        </button>
-        <button type="button" className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
-          <Settings size={17} /> Set
-        </button>
-      </nav>
 
       {/* Quick Add Expense / Income Modal */}
       {txModal && (
