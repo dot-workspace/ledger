@@ -280,7 +280,11 @@ html, body {
 .mobile-bar { display: none; }
 
 @media (max-width: 860px) {
-  .app-layout { grid-template-columns: 1fr; }
+  .app-layout {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
   .sidebar {
     position: fixed; top: 0; left: 0; bottom: 0; z-index: 50;
     width: min(290px, 84vw); height: 100vh;
@@ -296,11 +300,12 @@ html, body {
   }
   .mobile-bar {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    flex-shrink: 0; height: 56px;
     position: sticky; top: 0; z-index: 30;
-    padding: 10px 14px; background: var(--sidebar); backdrop-filter: blur(16px);
+    padding: 0 14px; background: var(--sidebar); backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
     border-bottom: 1px solid var(--line);
   }
-  .main-area { padding: 18px 16px 96px; }
+  .main-area { flex: 1; padding: 18px 16px 96px; }
   .hero-amount { font-size: 32px; }
 }
